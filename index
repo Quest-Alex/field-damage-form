@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Фіксація пошкоджень</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #f0f2f5; padding: 16px; max-width: 500px; margin: 0 auto;
+    }
+    .step { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); margin-bottom: 12px; display: none; }
+    .step.active { display: block; }
+    h3 { margin-bottom: 16px; font-size: 18px; }
+    input, select, textarea, button {
+      width: 100%; padding: 14px; font-size: 16px; border-radius: 8px;
+      border: 1px solid #d1d5db; margin-bottom: 12px; font-family: inherit;
+    }
+    button { background: #4f46e5; color: white; font-weight: 600; border: none; cursor: pointer; }
+    button:disabled { background: #9ca3af; cursor: not-allowed; }
+    textarea { height: 100px; resize: vertical; }
+    #fieldList { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow-y: auto; }
+    .field-btn { background: white; border: 1px solid #d1d5db; color: #111827; text-align: left; padding: 12px; }
+    #previews { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .preview-img { width: 80px; height: 80px; object-fit: cover; border-radius: 8px; border: 2px solid #d1d5db; }
+    .small-text { font-size: 13px; color: #6b7280; margin: 4px 0; }
+  </style>
+</head>
+<body>
+
+<div id="step1" class="step active">
+  <h3>👤 Введіть ПІБ</h3>
+  <input type="text" id="lastName" placeholder="Прізвище">
+  <input type="text" id="firstName" placeholder="Ім'я">
+  <input type="text" id="patronymic" placeholder="По батькові">
+  <button id="saveNameBtn">Далі</button>
+  <p class="small-text">Дані збережуться на пристрої</p>
+</div>
+
+<div id="step2" class="step">
+  <h3>📍 Оберіть регіон і поле</h3>
+  <select id="region"><option value="">-- Оберіть регіон --</option>
+    <option>Північ</option><option>Парипси</option><option>Рівне</option>
+    <option>Івано-Франківськ</option><option>Львів</option>
+  </select>
+  <input type="text" id="search" placeholder="Пошук поля..." oninput="filterFields()">
+  <div id="fieldList"></div>
+  <button id="backFromField" style="background:#6b7280;">Назад</button>
+</div>
+
+<div id="step3" class="step">
+  <h3>📐 Площа втрат (га)</h3>
+  <input type="number" id="area" step="0.01" min="0" placeholder="0.00">
+  <button id="nextToDesc">Далі</button>
+  <button id="backFromArea" style="background:#6b7280;">Назад</button>
+</div>
+
+<div id="step4" class="step">
+  <h3>📝 Опис інциденту</h3>
+  <textarea id="description" placeholder="Опишіть, що сталось..."></textarea>
+  <button id="nextToPhotos">Далі</button>
+  <button id="backFromDesc" style="background:#6b7280;">Назад</button>
+</div>
+
+<div id="step5" class="step">
+  <h3>📸 Фото</h3>
+  <input type="file" id="photoInput" accept="image/*" multiple>
+  <div id="previews"></div>
+  <div id="gpsStatus" class="small-text">⏳ Отримання координат...</div>
+  <button id="submitBtn" disabled>📤 Відправити</button>
+  <button id="backFromPhotos" style="background:#6b7280;">Назад</button>
+</div>
+
+<div id="step6" class="step">
+  <h3>✅ Дані успішно надіслано!</h3>
+  <button id="newIncident">Додати нове пошкодження</button>
+</div>
+
+<script>
+  // ВАЖЛИВО: замініть на URL вашого веб-додатку (той, що ви отримали після публікації)
+  const SCRIPT_URL = 'https://script.google.com/macros/s/ВАШ_ІДЕНТИФІКАТОР/exec';
+
+  let state = { fieldName: null, sheetName: null, area: '', description: '', photos: [], gps: null };
+  let allFields = [];
+
+  function showStep(id) {
+    document.querySelectorAll('.step').forEach(el => el.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+  }
+
+  // Збереження імені
+  window.onload = () => {
+    const saved = localStorage.getItem('userFullName');
+    if (saved) {
+      try {
+        const p = JSON.parse(saved);
+        document.getElementById('lastName').value = p.lastName || '';
+        document.getElementById('firstName').value = p.firstName || '';
+        document.getElementById('patronymic').value = p.patronymic || '';
+        showStep('step2');
+      } catch(e) { showStep('step1'); }
+    } else {
+      showStep('step1');
+    }
+    requestGPS();
+  };
+
+  document.getElementById('saveNameBtn').onclick = () => {
+    const ln = document.getElementById('lastName').value.trim();
+    const fn = document.getElementById('firstName').value.trim();
+    if (!ln || !fn) return alert('Введіть хоча б прізвище та імʼя');
+    localStorage.setItem('userFullName', JSON.stringify({
+      lastName: ln, firstName: fn, patronymic: document.getElementById('patronymic').value.trim()
+    }));
+    showStep('step2');
+  };
+
+  // Кнопки навігації
+  document.getElementById('backFromField').onclick = () => showStep('step1');
+  document.getElementById('backFromArea').onclick = () => showStep('step2');
+  document.getElementById('backFromDesc').onclick = () => showStep('step3');
+  document.getElementById('backFromPhotos').onclick = () => showStep('step4');
+
+  // Завантаження полів через API
+  document.getElementById('region').onchange = async function() {
+    const region = this.value;
+    if (!region) return;
+    state.sheetName = region;
+    try {
+      const resp = await fetch(`${SCRIPT_URL}?action=getFields&sheetName=${encodeURIComponent(region)}`);
+      const data = await resp.json();
+      if (data.success) {
+        allFields = data.fields;
+        filterFields();
+      } else {
+        alert('Помилка завантаження полів');
+      }
+    } catch (e) {
+      alert('Помилка зʼєднання: ' + e);
+    }
+  };
+
+  function filterFields() {
+    const term = document.getElementById('search').value.toLowerCase();
+    const list = document.getElementById('fieldList');
+    list.innerHTML = '';
+    allFields.filter(f => f.toLowerCase().includes(term)).forEach(f => {
+      const btn = document.createElement('button');
+      btn.className = 'field-btn'; btn.textContent = f;
+      btn.onclick = () => { state.fieldName = f; showStep('step3'); };
+      list.appendChild(btn);
+    });
+  }
+
+  // Переходи
+  document.getElementById('nextToDesc').onclick = () => {
+    const area = document.getElementById('area').value.trim();
+    if (!area || isNaN(area) || Number(area) <= 0) return alert('Введіть коректну площу');
+    state.area = Number(area);
+    showStep('step4');
+  };
+  document.getElementById('nextToPhotos').onclick = () => {
+    const desc = document.getElementById('description').value.trim();
+    if (!desc) return alert('Опишіть інцидент');
+    state.description = desc;
+    showStep('step5');
+    requestGPS();
+  };
+
+  // GPS
+  function requestGPS() {
+    const el = document.getElementById('gpsStatus');
+    if (!navigator.geolocation) {
+      el.textContent = '❌ Геолокація не підтримується';
+      enableSubmit(); return;
+    }
+    el.textContent = '⏳ Визначення координат...';
+    navigator.geolocation.getCurrentPosition(pos => {
+      state.gps = `${pos.coords.latitude.toFixed(6)},${pos.coords.longitude.toFixed(6)}`;
+      el.textContent = `📍 ${state.gps}`;
+      enableSubmit();
+    }, () => {
+      el.textContent = '⚠️ Координати не отримано';
+      enableSubmit();
+    }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+  }
+
+  // Фото
+  document.getElementById('photoInput').onchange = async function(e) {
+    for (const file of Array.from(e.target.files)) {
+      try {
+        const compressed = await compressImage(file, 400);
+        state.photos.push(compressed);
+        const img = document.createElement('img');
+        img.src = compressed; img.className = 'preview-img';
+        document.getElementById('previews').appendChild(img);
+      } catch { alert('Не вдалося обробити фото'); }
+    }
+    this.value = '';
+    enableSubmit();
+  };
+
+  function enableSubmit() { document.getElementById('submitBtn').disabled = false; }
+
+  // Стискання зображення
+  async function compressImage(file, targetKB) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          let w = img.width, h = img.height;
+          const max = 1280;
+          if (w > max || h > max) {
+            if (w > h) { h = Math.round((h/w)*max); w = max; }
+            else { w = Math.round((w/h)*max); h = max; }
+          }
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          let qual = 0.7;
+          const tryBlob = (q) => canvas.toBlob(blob => {
+            if (blob.size <= targetKB*1024 || q <= 0.1) {
+              const reader2 = new FileReader();
+              reader2.onload = () => resolve(reader2.result);
+              reader2.readAsDataURL(blob);
+            } else {
+              tryBlob(q - 0.1);
+            }
+          }, 'image/jpeg', q);
+          tryBlob(qual);
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // Відправка
+  document.getElementById('submitBtn').onclick = async function() {
+    const btn = this; btn.disabled = true; btn.textContent = '⏳ Відправка...';
+    const saved = JSON.parse(localStorage.getItem('userFullName') || '{}');
+    const fullName = [saved.lastName, saved.firstName, saved.patronymic].filter(Boolean).join(' ') || 'Невідомий';
+    const payload = {
+      sheetName: state.sheetName,
+      fieldName: state.fieldName,
+      area: state.area,
+      description: state.description,
+      photos: state.photos,
+      gps: state.gps,
+      fullName: fullName
+    };
+    try {
+      const resp = await fetch(SCRIPT_URL + '?action=submit', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const result = await resp.json();
+      if (result.success) {
+        showStep('step6');
+        state = { fieldName: null, sheetName: null, area: '', description: '', photos: [], gps: null };
+        document.getElementById('previews').innerHTML = '';
+        document.getElementById('gpsStatus').textContent = '⏳ Отримання координат...';
+        btn.disabled = true;
+      } else {
+        alert('Помилка: ' + result.message);
+        btn.disabled = false; btn.textContent = '📤 Відправити';
+      }
+    } catch (e) {
+      alert('Помилка зʼєднання: ' + e);
+      btn.disabled = false; btn.textContent = '📤 Відправити';
+    }
+  };
+
+  document.getElementById('newIncident').onclick = () => {
+    showStep('step2');
+    document.getElementById('area').value = '';
+    document.getElementById('description').value = '';
+    document.getElementById('previews').innerHTML = '';
+    state = { fieldName: null, sheetName: null, area: '', description: '', photos: [], gps: null };
+    document.getElementById('submitBtn').disabled = true;
+    requestGPS();
+  };
+</script>
+</body>
+</html>
